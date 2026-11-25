@@ -1,0 +1,73 @@
+# 중앙 수집 워커: 중앙 Mosquitto(공유 구독) → 중앙 MySQL 저장
+# 이미지는 coldguard-apps CI가 빌드한 공용 이미지이고, 실행 명령으로 워커를 고른다.
+# 태그는 CI가 올린 커밋 SHA다. 새 버전을 배포할 때 image 줄의 SHA만 바꾼다.
+# 이미지 주소에 AWS 계정 ID가 들어가므로 공개 저장소(coldguard-gitops)가 아닌 이 비공개 저장소에 둔다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: central-worker
+  namespace: coldguard
+  labels:
+    app.kubernetes.io/name: central-worker
+    app.kubernetes.io/part-of: coldguard
+spec:
+  replicas: 1
+  # 같은 MQTT 클라이언트 ID로 두 파드가 동시에 붙으면 서로 끊으므로 하나를 내린 뒤 새로 띄운다.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: central-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: central-worker
+        app.kubernetes.io/part-of: coldguard
+    spec:
+      # 쿠버네티스 API를 쓰지 않으므로 서비스 계정 토큰을 붙이지 않는다.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:REPLACE_WITH_SHA
+          command: ["python", "-m", "central_worker.central_worker"]
+          env:
+            - name: MQTT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: central-worker-mqtt
+                  key: password
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-auth
+                  key: worker-password
+          ports:
+            - name: metrics
+              containerPort: 9203
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
