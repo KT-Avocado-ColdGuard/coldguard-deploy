@@ -35,6 +35,8 @@ spec:
     spec:
       # 쿠버네티스 API를 쓰지 않으므로 서비스 계정 토큰을 붙이지 않는다.
       automountServiceAccountToken: false
+      # 같은 네임스페이스 서비스(mysql)가 MYSQL_PORT 같은 환경변수를 자동으로 넣어 설정과 충돌하므로 끈다.
+      enableServiceLinks: false
       # 늘어났던 파드는 종료 전에 받은 메시지를 모두 처리한다(DRAIN_SEC 40초 + 여유).
       terminationGracePeriodSeconds: 60
       # 가용영역(A·C)마다 고르게 배치한다. 2개면 영역당 1개, 4개면 2개씩.

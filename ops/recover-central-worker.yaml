@@ -32,6 +32,8 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      # 같은 네임스페이스 서비스(mysql)가 MYSQL_PORT 같은 환경변수를 자동으로 넣어 설정과 충돌하므로 끈다.
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
