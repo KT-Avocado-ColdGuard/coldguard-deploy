@@ -25,6 +25,13 @@ spec:
       labels:
         app.kubernetes.io/name: central-worker
         app.kubernetes.io/part-of: coldguard
+        # Prometheus agent가 이 라벨로 app 이름을 붙인다.
+        app: central-worker
+      annotations:
+        # monitoring의 Prometheus agent(coldguard-central 작업)가 자동 수집한다.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9203"
+        prometheus.io/path: /metrics
     spec:
       # 쿠버네티스 API를 쓰지 않으므로 서비스 계정 토큰을 붙이지 않는다.
       automountServiceAccountToken: false
@@ -47,7 +54,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:REPLACE_WITH_SHA
+          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:fb0fbda0c70d75babb0b6a509af677fad56e611e
           command: ["python", "-m", "central_worker.central_worker"]
           env:
             # 파드 이름 = MQTT 클라이언트 ID (파드마다 다르고, 재시작해도 같다)
