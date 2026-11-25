@@ -10,8 +10,9 @@
 
 ```text
 central-worker/      중앙 수집 워커 (중앙 MQTT → 중앙 MySQL)
-  deployment.yaml
-  service.yaml       /metrics(9203) 조회용, 클러스터 내부 전용
+  statefulset.yaml   파드 이름을 MQTT 클라이언트 ID로 쓰기 위해 StatefulSet 사용
+  hpa.yaml           CPU 사용률로 2~4개 자동 조절
+  service.yaml       헤드리스 서비스, /metrics(9203) 조회용
 ```
 
 제어 API(`control-api/`)도 구현되면 같은 방식으로 이 저장소에 추가합니다.
@@ -21,7 +22,7 @@ central-worker/      중앙 수집 워커 (중앙 MQTT → 중앙 MySQL)
 ## 배포 흐름
 
 1. `coldguard-apps` main에 머지하면 CI가 공용 이미지를 빌드·검사해 ECR에 커밋 SHA 태그로 올립니다.
-2. 이 저장소의 `deployment.yaml`에서 `image:` 줄의 SHA를 새 값으로 바꿔 PR로 머지합니다.
+2. 이 저장소의 `statefulset.yaml`에서 `image:` 줄의 SHA를 새 값으로 바꿔 반영합니다.
 3. Argo CD가 1~3분 안에 변경을 감지해 EKS에 반영합니다.
 
 Argo CD Application 정의(`coldguard-gitops/argocd/<앱>.yaml`)가 이 저장소의 폴더를 가리킵니다.

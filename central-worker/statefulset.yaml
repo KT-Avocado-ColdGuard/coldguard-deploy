@@ -2,8 +2,12 @@
 # 이미지는 coldguard-apps CI가 빌드한 공용 이미지이고, 실행 명령으로 워커를 고른다.
 # 태그는 CI가 올린 커밋 SHA다. 새 버전을 배포할 때 image 줄의 SHA만 바꾼다.
 # 이미지 주소에 AWS 계정 ID가 들어가므로 공개 저장소(coldguard-gitops)가 아닌 이 비공개 저장소에 둔다.
+#
+# StatefulSet을 쓰는 이유: 파드 이름(central-worker-0, -1, ...)이 고정되어 MQTT 클라이언트 ID로 쓴다.
+# 같은 번호의 파드는 재시작해도 같은 ID로 돌아와 브로커가 보관한 메시지를 이어서 받는다.
+# 개수는 hpa.yaml이 2~4개로 조절한다 (replicas를 여기 적지 않는다).
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: central-worker
   namespace: coldguard
@@ -11,10 +15,8 @@ metadata:
     app.kubernetes.io/name: central-worker
     app.kubernetes.io/part-of: coldguard
 spec:
-  replicas: 1
-  # 같은 MQTT 클라이언트 ID로 두 파드가 동시에 붙으면 서로 끊으므로 하나를 내린 뒤 새로 띄운다.
-  strategy:
-    type: Recreate
+  serviceName: central-worker
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: central-worker
@@ -26,6 +28,8 @@ spec:
     spec:
       # 쿠버네티스 API를 쓰지 않으므로 서비스 계정 토큰을 붙이지 않는다.
       automountServiceAccountToken: false
+      # 늘어났던 파드는 종료 전에 받은 메시지를 모두 처리한다(DRAIN_SEC 40초 + 여유).
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -37,6 +41,14 @@ spec:
           image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:REPLACE_WITH_SHA
           command: ["python", "-m", "central_worker.central_worker"]
           env:
+            # 파드 이름 = MQTT 클라이언트 ID (파드마다 다르고, 재시작해도 같다)
+            - name: MQTT_CLIENT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # hpa.yaml의 minReplicas와 같게 둔다. 이 번호 미만 파드는 종료 때 구독을 유지한다.
+            - name: STABLE_REPLICAS
+              value: "2"
             - name: MQTT_PASS
               valueFrom:
                 secretKeyRef:

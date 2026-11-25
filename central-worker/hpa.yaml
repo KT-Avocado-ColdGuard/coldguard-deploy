@@ -1,0 +1,28 @@
+# 중앙 수집 워커 자동 확장: CPU 사용률에 따라 2~4개.
+# minReplicas를 바꾸면 statefulset.yaml의 STABLE_REPLICAS도 같은 값으로 바꾼다.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: central-worker
+  namespace: coldguard
+  labels:
+    app.kubernetes.io/name: central-worker
+    app.kubernetes.io/part-of: coldguard
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: central-worker
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    # 부하가 잠깐 줄었다고 바로 줄이지 않는다 (줄일 때마다 파드가 메시지를 비우고 내려간다).
+    scaleDown:
+      stabilizationWindowSeconds: 300
