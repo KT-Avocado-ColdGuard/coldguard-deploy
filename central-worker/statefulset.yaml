@@ -30,6 +30,15 @@ spec:
       automountServiceAccountToken: false
       # 늘어났던 파드는 종료 전에 받은 메시지를 모두 처리한다(DRAIN_SEC 40초 + 여유).
       terminationGracePeriodSeconds: 60
+      # 가용영역(A·C)마다 고르게 배치한다. 2개면 영역당 1개, 4개면 2개씩.
+      # ScheduleAnyway: 한 영역이 장애여도 남은 영역에 띄울 수 있게 강제하지 않고 선호만 한다.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: central-worker
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
