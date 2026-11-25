@@ -1,0 +1,74 @@
+# 중앙 수집 워커 회수 Job (수동 실행 전용)
+# ops/ 폴더는 Argo CD가 감시하지 않는다. 필요할 때만 사람이 실행한다.
+#
+# 언제: 늘어났던 워커 파드(예: central-worker-3)가 DB 장애 중에 줄어들며 drain_timeout 로그를 남겼을 때.
+#       그 파드의 MQTT 세션에 저장하지 못한 메시지가 남아 있으므로, 같은 ID로 접속해 저장만 하고 끝낸다.
+# 조건: DB가 복구됐고, 같은 이름의 워커 파드가 지금 떠 있지 않을 것 (떠 있으면 그 파드가 알아서 처리한다).
+#
+# 실행 (coldguard-deploy 최상위에서):
+#   TARGET=central-worker-3
+#   SHA=<central-worker statefulset.yaml과 같은 이미지 SHA>
+#   sed -e "s/REPLACE_WITH_POD_NAME/$TARGET/" -e "s/REPLACE_WITH_SHA/$SHA/" ops/recover-central-worker.yaml | kubectl apply -f -
+#   kubectl logs -n coldguard job/central-worker-recover -f      # recover_start → drain_done 이면 성공
+#   kubectl delete job -n coldguard central-worker-recover
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: central-worker-recover
+  namespace: coldguard
+  labels:
+    app.kubernetes.io/name: central-worker-recover
+    app.kubernetes.io/part-of: coldguard
+spec:
+  # 실패(종료 코드 1: DB가 아직 불안정)하면 몇 번 더 시도한다.
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      # StatefulSet 워커와 라벨을 다르게 둬서 서비스·HPA·가용영역 분산 대상에 섞이지 않게 한다.
+      labels:
+        app.kubernetes.io/name: central-worker-recover
+        app.kubernetes.io/part-of: coldguard
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: recover
+          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:REPLACE_WITH_SHA
+          command: ["python", "-m", "central_worker.central_worker"]
+          env:
+            - name: MQTT_CLIENT_ID
+              value: REPLACE_WITH_POD_NAME
+            - name: DRAIN_ONLY
+              value: "true"
+            # 회수할 메시지가 많을 수 있어 넉넉히 둔다. 이 시간 안에 3초간 조용해지면 성공.
+            - name: DRAIN_SEC
+              value: "600"
+            - name: MQTT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: central-worker-mqtt
+                  key: password
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-auth
+                  key: worker-password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

@@ -19,6 +19,15 @@ central-worker/      중앙 수집 워커 (중앙 MQTT → 중앙 MySQL)
 
 <br>
 
+`ops/`는 Argo CD가 감시하지 않는 수동 실행 파일 폴더입니다.
+
+```text
+ops/
+  recover-central-worker.yaml   워커 세션 회수 Job (사용법은 파일 위 주석)
+```
+
+<br>
+
 ## 배포 흐름
 
 1. `coldguard-apps` main에 머지하면 CI가 공용 이미지를 빌드·검사해 ECR에 커밋 SHA 태그로 올립니다.
@@ -47,3 +56,13 @@ CI 실행 결과물(`ci-evidence-*`)의 `published-images.csv`에도 같은 값�
   - `mysql-auth` (key: `worker-password`): 중앙 MySQL `coldguard_worker` 계정 비밀번호
 - 이미지 태그는 커밋 SHA만 사용합니다. `latest`처럼 바뀌는 태그는 쓰지 않습니다.
 - Argo CD는 읽기 전용 토큰으로 이 저장소를 읽습니다. 토큰을 교체할 때는 `argocd` 네임스페이스의 저장소 Secret만 갱신합니다.
+
+<br>
+
+## 장애 대응: 워커 세션 회수
+
+DB 장애 중에 HPA가 늘어난 워커 파드(2·3번)를 줄이면, 그 파드가 저장하지 못한 메시지가 중앙 Mosquitto의 해당 파드 세션에 남습니다. 파드 로그에 `drain_timeout`이 남고 종료 코드는 1입니다.
+
+1. DB가 복구됐는지 확인합니다.
+2. 같은 이름의 워커 파드가 떠 있지 않은지 확인합니다. 떠 있으면 그 파드가 알아서 처리하므로 회수할 필요가 없습니다.
+3. `ops/recover-central-worker.yaml` 주석대로 회수 Job을 실행합니다. 로그가 `recover_start` → `drain_done`이면 성공입니다.
