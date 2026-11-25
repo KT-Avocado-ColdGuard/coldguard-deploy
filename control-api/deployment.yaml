@@ -1,0 +1,150 @@
+# 중앙 통제 API: 운영자 명령 → 중앙 Mosquitto(cmd 발행), 결과·장비 상태 ← 중앙 MySQL 조회
+# 이미지는 coldguard-apps CI가 빌드한 공용 이미지이고, 실행 명령(gunicorn)으로 통제 API를 고른다.
+# 태그는 CI가 올린 커밋 SHA다. 새 버전을 배포할 때 image 줄의 SHA만 바꾼다.
+# 이미지 주소에 AWS 계정 ID가 들어가므로 공개 저장소(coldguard-gitops)가 아닌 이 비공개 저장소에 둔다.
+#
+# Deployment를 쓰는 이유: 워커와 달리 MQTT로 발행만 하고 구독하지 않아 파드 이름(세션)을 고정할 필요가 없다.
+# MQTT 클라이언트 ID는 파드 이름이라 파드마다 다르다(같은 ID로 두 개가 붙으면 브로커가 서로 끊는다).
+# tailnet 노출은 coldguard-gitops infra/aws/ingress/control-api.yaml(Tailscale Ingress → Service control-api:80).
+# 필요한 Secret: control-api-mqtt(password), control-api-keys(keys.json), mysql-auth(api-password). README.md 참고.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-api
+  namespace: coldguard
+  labels:
+    app.kubernetes.io/name: control-api
+    app.kubernetes.io/part-of: coldguard
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  # 새 파드가 준비된 뒤에 기존 파드를 내린다(교체 중에도 요청이 끊기지 않게).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: control-api
+        app.kubernetes.io/part-of: coldguard
+        # Prometheus agent가 이 라벨로 app 이름을 붙인다.
+        app: control-api
+      annotations:
+        # monitoring의 Prometheus agent(coldguard-central 작업)가 자동 수집한다. API 포트(8000)와 분리된 지표 포트.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9204"
+        prometheus.io/path: /metrics
+    spec:
+      # 쿠버네티스 API를 쓰지 않으므로 서비스 계정 토큰을 붙이지 않는다.
+      automountServiceAccountToken: false
+      # 같은 네임스페이스 서비스(mysql)가 MYSQL_PORT 같은 환경변수를 자동으로 넣어 설정과 충돌하므로 끈다.
+      enableServiceLinks: false
+      # gunicorn --graceful-timeout(20초)보다 길게 둔다.
+      terminationGracePeriodSeconds: 30
+      # 가용영역(A·C)에 한 개씩 둔다. ScheduleAnyway: 한 영역이 장애여도 남은 영역에 띄울 수 있게 선호만 한다.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # API 키 파일(Secret 볼륨)을 이 그룹으로 읽는다.
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-control-api:b52f03759ceef6bb5b3e72e9db1fb13e2dda6a36
+          # 인자를 바꾸면 coldguard-apps tests/test_control_api.py의 GUNICORN_ARGS도 같이 바꾼다(CI가 같은 인자로 기동을 시험한다).
+          # --no-control-socket: gunicorn 25.1부터 기본으로 켜지는 제어 소켓을 끈다(읽기 전용 파일시스템에서 권한 오류).
+          # 프로세스 1개(+스레드 8개): MQTT 연결과 지표 서버를 프로세스 하나에서 관리한다.
+          command: ["python", "-m", "gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1",
+                    "--worker-class", "gthread", "--threads", "8", "--worker-tmp-dir", "/tmp",
+                    "--graceful-timeout", "20", "--no-control-socket", "control_api.app:create_app()"]
+          env:
+            # 파드 이름 = MQTT 클라이언트 ID (파드마다 다르다)
+            - name: MQTT_CLIENT_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # 등록된 시설. 명령·조회 권한은 API 키마다 따로 준다(site02는 시설 배포 후 키에 추가).
+            - name: SITES
+              value: "site01,site02"
+            # 명령 유효시간(초). 시설 controller가 만료를 판정한다(상한 300).
+            - name: CMD_TTL_SEC
+              value: "60"
+            - name: MQTT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: control-api-mqtt
+                  key: password
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-auth
+                  key: api-password
+            # 나머지는 기본값: MQTT mosquitto:1883(평문, control-api 계정), MySQL mysql:3306(coldguard_api),
+            # API_KEYS_FILE /etc/control-api/keys.json, 지표 9204
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: metrics
+              containerPort: 9204
+          # DB에 닿아야 조회·명령 기록이 가능하므로 준비 여부는 DB로 본다(MQTT가 끊겨도 조회는 된다).
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # 프로세스가 응답하는지만 본다. DB·브로커 장애로 파드를 재시작하지 않는다.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: api-keys
+              mountPath: /etc/control-api
+              readOnly: true
+            # gunicorn 작업 프로세스 상태 파일용(루트 파일시스템이 읽기 전용이라 메모리 볼륨을 쓴다)
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: api-keys
+          secret:
+            secretName: control-api-keys
+            defaultMode: 288  # 0440: 소유자·그룹(fsGroup 10001)만 읽기
+            items:
+              - key: keys.json
+                path: keys.json
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

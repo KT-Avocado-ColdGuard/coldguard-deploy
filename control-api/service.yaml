@@ -1,0 +1,19 @@
+# 통제 API 서비스 (클러스터 내부 전용).
+# tailnet 노출은 coldguard-gitops infra/aws/ingress/control-api.yaml의 Tailscale Ingress(control-api-tailnet)가 이 서비스의 80을 가리킨다.
+# 지표 포트(9204)는 서비스에 넣지 않는다. Prometheus agent는 파드를 직접 수집한다.
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-api
+  namespace: coldguard
+  labels:
+    app.kubernetes.io/name: control-api
+    app.kubernetes.io/part-of: coldguard
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: control-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
