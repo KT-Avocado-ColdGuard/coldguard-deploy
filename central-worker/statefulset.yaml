@@ -56,7 +56,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: worker
-          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:f3bb97d9254b1918480aadcd59b077547115d514
+          image: 921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-central-worker:3a43fb09709bf48c4d67ce9dcfe5ea0b33da5af0
           command: ["python", "-m", "central_worker.central_worker"]
           env:
             # 파드 이름 = MQTT 클라이언트 ID (파드마다 다르고, 재시작해도 같다)
