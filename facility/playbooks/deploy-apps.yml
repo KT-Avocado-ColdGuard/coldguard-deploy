@@ -1,0 +1,52 @@
+---
+- name: Deploy ColdGuard through the installed restricted helper
+  hosts: onprem
+  gather_facts: false
+  become: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    ansible_become: false
+    app_mode: plan
+    app_images: {}
+    app_confirm_apply: false
+    app_backup_dir: ""
+    app_rollout_timeout: 180
+    app_expect_unchanged: false
+  tasks:
+    - name: Validate operation and confirmation
+      ansible.builtin.assert:
+        that:
+          - app_mode in ['plan', 'apply', 'rollback']
+          - app_mode == 'plan' or (app_confirm_apply | bool)
+        fail_msg: "apply/rollback requires app_confirm_apply=true"
+
+    - name: Run the root-owned helper with stdin and no arguments
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/local/sbin/coldguard-app-deploy
+        stdin: "{{ app_request | to_json }}"
+        stdin_add_newline: true
+      vars:
+        app_request:
+          mode: "{{ 'plan' if ansible_check_mode else app_mode }}"
+          images: "{{ app_images }}"
+          backup_dir: "{{ app_backup_dir }}"
+          timeout: "{{ app_rollout_timeout | int }}"
+      register: app_result
+      changed_when: "'\"changed\": true' in app_result.stdout"
+      check_mode: false
+
+    - name: Show result and snapshot directory
+      ansible.builtin.debug:
+        msg: "{{ app_result.stdout | from_json }}"
+
+    - name: Verify requested templates are applied and Ready
+      ansible.builtin.assert:
+        that:
+          - (app_result.stdout | from_json).mode == 'plan'
+          - (app_result.stdout | from_json).would_change == []
+        fail_msg: "Post-deployment template verification failed"
+      when: app_expect_unchanged | bool

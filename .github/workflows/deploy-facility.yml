@@ -1,0 +1,124 @@
+name: Deploy facility applications
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - facility/releases/site01.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: facility-01-application-deployment
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: vars.FACILITY_CD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      current: ${{ steps.current.outputs.current }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s facility/tests -v
+      - run: python facility/prepare_release.py
+      - name: Skip superseded releases
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_blob="$(gh api repos/KT-Avocado-ColdGuard/coldguard-deploy/contents/facility/releases/site01.json?ref=main --jq '.sha')"
+          this_blob="$(git rev-parse HEAD:facility/releases/site01.json)"
+          if [ "$current_blob" = "$this_blob" ]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: validate
+    if: needs.validate.outputs.current == 'true'
+    runs-on: [self-hosted, linux, x64, coldguard-facility]
+    timeout-minutes: 25
+    outputs:
+      applied: ${{ steps.apply.outcome }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Recheck release after runner queue wait
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 facility/check_current.py
+      - name: Prepare private runner workspace
+        if: steps.current.outputs.current == 'true'
+        env:
+          FACILITY_HOST: ${{ vars.FACILITY_HOST }}
+          FACILITY_SSH_KEY_PATH: ${{ vars.FACILITY_SSH_KEY_PATH }}
+          FACILITY_KNOWN_HOSTS_PATH: ${{ vars.FACILITY_KNOWN_HOSTS_PATH }}
+        run: |
+          set -euo pipefail
+          python3 facility/prepare_release.py --inventory
+          python3 -m venv "$RUNNER_TEMP/coldguard-ansible-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "$RUNNER_TEMP/coldguard-ansible-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/bin/python" -m pip install -r facility/requirements.txt
+          echo "$RUNNER_TEMP/coldguard-ansible-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/bin" >> "$GITHUB_PATH"
+      - name: Preflight without Kubernetes changes
+        if: steps.current.outputs.current == 'true'
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+          ANSIBLE_NOCOLOR: '1'
+        run: |
+          set -euo pipefail
+          ansible-playbook -i reports/inventory.json facility/playbooks/deploy-apps.yml --limit facility-01 -e @reports/app-release.json -e app_mode=plan 2>&1 | tee reports/plan.log
+      - name: Deploy through restricted installed helper
+        id: apply
+        if: steps.current.outputs.current == 'true'
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+          ANSIBLE_NOCOLOR: '1'
+        run: |
+          set -euo pipefail
+          ansible-playbook -i reports/inventory.json facility/playbooks/deploy-apps.yml --limit facility-01 -e @reports/app-release.json -e app_mode=apply -e app_confirm_apply=true 2>&1 | tee reports/deploy.log
+      - name: Verify requested templates are applied and Ready
+        if: steps.current.outputs.current == 'true'
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: 'True'
+          ANSIBLE_NOCOLOR: '1'
+        run: |
+          set -euo pipefail
+          ansible-playbook -i reports/inventory.json facility/playbooks/deploy-apps.yml --limit facility-01 -e @reports/app-release.json -e app_mode=plan -e app_expect_unchanged=true 2>&1 | tee reports/verify.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: facility-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            reports/*.log
+            reports/app-release.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  notify:
+    needs: [validate, deploy]
+    if: always() && vars.FACILITY_CD_ENABLED == 'true' && (needs.validate.result == 'failure' || (needs.deploy.result == 'success' && needs.deploy.outputs.applied == 'success') || needs.deploy.result == 'failure' || needs.deploy.result == 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Notify actual facility deployment result
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          DEPLOY_COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 facility/notify.py
