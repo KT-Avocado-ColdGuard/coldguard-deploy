@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "source_repository": "KT-Avocado-ColdGuard/coldguard-apps",
-  "source_sha": "2252b0769ef793a6d94ca6da33395dcfe2291097",
-  "ci_run_url": "https://github.com/KT-Avocado-ColdGuard/coldguard-apps/actions/runs/45923972884",
+  "source_sha": "843a9056044dd40e4642ca252bf3d2aca6cbf898",
+  "ci_run_url": "https://github.com/KT-Avocado-ColdGuard/coldguard-apps/actions/runs/46770922171",
   "app_images": {
-    "collector": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-collector@sha256:0b26e541a6276e6d919fb30a427a5a4a859da01e628420a3c873a09a261c2b2a",
-    "controller": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-controller@sha256:0b26e541a6276e6d919fb30a427a5a4a859da01e628420a3c873a09a261c2b2a",
-    "field-web": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-field-web@sha256:0b26e541a6276e6d919fb30a427a5a4a859da01e628420a3c873a09a261c2b2a"
+    "collector": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-collector@sha256:81cb6fb48769b926fa59e9eb507ceb665934d7240b7082da949910869ea6e530",
+    "controller": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-controller@sha256:81cb6fb48769b926fa59e9eb507ceb665934d7240b7082da949910869ea6e530",
+    "field-web": "921677330384.dkr.ecr.ap-northeast-2.amazonaws.com/coldguard-prod-field-web@sha256:81cb6fb48769b926fa59e9eb507ceb665934d7240b7082da949910869ea6e530"
   }
 }
